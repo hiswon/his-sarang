@@ -156,17 +156,14 @@ export default function App() {
   const [mood, setMood] = useState('😊');
   const [publishChoice, setPublishChoice] = useState<'published' | 'hidden'>('published');
 
+  // 페이지가 새로고침(리셋)되기 전까지만 글별 1회 참여 기록 유지
+  const [sessionStarredIds, setSessionStarredIds] = useState<Record<string, boolean>>({});
+
   // 공개 일기 댓글 & 별점 상태
   const [commentsByDiary, setCommentsByDiary] = useState<Record<string, CommentItem[]>>({});
   const [commentAuthor, setCommentAuthor] = useState<Record<string, string>>({});
   const [commentText, setCommentText] = useState<Record<string, string>>({});
-  const [ratedDiaryIds, setRatedDiaryIds] = useState<Record<string, number>>(() => {
-    try {
-      return JSON.parse(localStorage.getItem('ratedDiaryIds') || '{}');
-    } catch {
-      return {};
-    }
-  });
+  
 
   // 할 일(To-Do) 상태
   const [todos, setTodos] = useState<Todo[]>([]);
@@ -193,6 +190,29 @@ export default function App() {
     fetchTimetable();
     fetchTabVisibility();
   }, []);
+
+  const handleAddStar = async (diary: Diary) => {
+    if (sessionStarredIds[diary.id]) return;
+
+    const nextTotalStars = (diary.ratingCount || 0) + 1;
+
+    await updateDoc(doc(db, 'diaries', diary.id), {
+      ratingCount: nextTotalStars,
+    });
+
+    setSessionStarredIds((prev) => ({
+      ...prev,
+      [diary.id]: true,
+    }));
+
+    // 화면에 즉시 반영 (fetchDiaries를 호출하거나 로컬 state 업데이트)
+    setDiaries((prev) =>
+      prev.map((item) =>
+        item.id === diary.id ? { ...item, ratingCount: nextTotalStars } : item
+      )
+    );
+  };
+
 
   const allKnownSubjects = useMemo(() => {
     const fromRecords: string[] = [];
@@ -426,32 +446,6 @@ export default function App() {
     fetchDiaries();
   };
 
-  // 공개 일기 별점 주기 (방문자/본인 모두 가능)
-  const handleRateDiary = async (diary: Diary, stars: number) => {
-    const prevStar = ratedDiaryIds[diary.id] || 0;
-    const currentSum = diary.ratingSum || 0;
-    const currentCount = diary.ratingCount || 0;
-
-    let nextSum = currentSum;
-    let nextCount = currentCount;
-
-    if (prevStar === 0) {
-      nextSum += stars;
-      nextCount += 1;
-    } else {
-      nextSum = nextSum - prevStar + stars;
-    }
-
-    await updateDoc(doc(db, 'diaries', diary.id), {
-      ratingSum: nextSum,
-      ratingCount: nextCount,
-    });
-
-    const nextRated = { ...ratedDiaryIds, [diary.id]: stars };
-    setRatedDiaryIds(nextRated);
-    localStorage.setItem('ratedDiaryIds', JSON.stringify(nextRated));
-    fetchDiaries();
-  };
 
   // 공개 일기 댓글 등록(누구나) 및 삭제(본인 전용)
   const handleAddComment = async (e: React.FormEvent, diaryId: string) => {
@@ -1013,10 +1007,8 @@ export default function App() {
               ) : (
                 <div className="diary-list">
                   {publishedDiaries.map((pub) => {
-                    const count = pub.ratingCount || 0;
-                    const sum = pub.ratingSum || 0;
-                    const avgRating = count > 0 ? (sum / count).toFixed(1) : '0.0';
-                    const myStar = ratedDiaryIds[pub.id] || 0;
+                    const totalStars = pub.ratingCount || 0;
+                    const alreadyStarred = Boolean(sessionStarredIds[pub.id]);
                     const comments = commentsByDiary[pub.id] || [];
 
                     return (
@@ -1026,8 +1018,7 @@ export default function App() {
                           <h3>{pub.title}</h3>
                           <span className="avg-rating-pill">
                             <Star size={13} fill="#ffb703" color="#ffb703" />
-                            <span>{avgRating}</span>
-                            <small>({count})</small>
+                            <span>별 {totalStars}개</span>
                           </span>
                         </div>
 
@@ -1058,25 +1049,22 @@ export default function App() {
                         <p className="diary-body">{pub.content}</p>
 
                         <div className="star-rating-box">
-                          <span className="star-label">별점 응원</span>
-                          <div className="star-buttons">
-                            {[1, 2, 3, 4, 5].map((starNum) => (
-                              <button
-                                key={starNum}
-                                type="button"
-                                className={`star-btn ${starNum <= myStar ? 'active' : ''}`}
-                                onClick={() => handleRateDiary(pub, starNum)}
-                                aria-label={`${starNum}점`}
-                              >
-                                <Star
-                                  size={18}
-                                  fill={starNum <= myStar ? '#ffb703' : 'none'}
-                                  color={starNum <= myStar ? '#ffb703' : '#ccc'}
-                                />
-                              </button>
-                            ))}
-                          </div>
-                          {myStar > 0 && <span className="my-star-hint">{myStar}점 완료</span>}
+                          <button
+                            type="button"
+                            className={`star-btn ${alreadyStarred ? 'active disabled-star' : ''}`}
+                            onClick={() => handleAddStar(pub)}
+                            disabled={alreadyStarred}
+                            aria-label="별 달기"
+                          >
+                            <Star
+                              size={19}
+                              fill={alreadyStarred ? '#ffb703' : 'none'}
+                              color={alreadyStarred ? '#ffb703' : '#ff9e00'}
+                            />
+                            <span className="star-add-text">
+                              {alreadyStarred ? '별 달기 완료' : '별 달기 (+1)'}
+                            </span>
+                          </button>
                         </div>
 
                         <div className="comments-box">

@@ -647,17 +647,32 @@ select:focus {
 }
 
 .star-btn {
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: 2px;
   display: inline-flex;
   align-items: center;
-  transition: transform 0.15s;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid #ffe0a3;
+  background: #fffaf0;
+  color: #c97a00;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.15s, background 0.15s;
 }
 
 .star-btn:hover {
   transform: scale(1.15);
+}
+
+.star-btn:hover:not(:disabled) {
+  background: #fff1d6;
+  transform: scale(1.04);
+}
+
+.star-btn:disabled {
+  opacity: 0.75;
+  cursor: default;
 }
 
 .my-star-hint {
