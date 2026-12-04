@@ -1436,18 +1436,20 @@ export default function App() {
                           </div>
 
                           <div className="score-bars">
-                            {Object.entries(exam.scores || {}).map(([subj, val]) => {
-                              const numVal = typeof val === 'number' ? val : 0;
-                              return (
-                                <div key={subj} className="bar-row">
-                                  <span className="bar-label">{subj}</span>
-                                  <div className="bar-track">
-                                    <div className="bar-fill" style={{ width: `${numVal}%` }} />
+                            {subjects
+                              .filter((subj) => typeof exam.scores?.[subj] === 'number' && !Number.isNaN(exam.scores[subj]))
+                              .map((subj) => {
+                                const numVal = exam.scores[subj];
+                                return (
+                                  <div key={subj} className="bar-row">
+                                    <span className="bar-label">{subj}</span>
+                                    <div className="bar-track">
+                                      <div className="bar-fill" style={{ width: `${numVal}%` }} />
+                                    </div>
+                                    <span className="bar-value">{numVal}점</span>
                                   </div>
-                                  <span className="bar-value">{numVal}점</span>
-                                </div>
-                              );
-                            })}
+                                );
+                              })}
                           </div>
                         </div>
                       ))
