@@ -622,6 +622,19 @@ export default function App() {
     });
   }, [examRecords]);
 
+  // 입력 순서와 무관하게 중1~고3 / 1,2학기 / 중간,기말 순서로 정렬
+  const sortedExamRecords = useMemo(() => {
+    return [...examRecords].sort((a, b) => {
+      const gradeDiff = GRADES.indexOf(a.grade) - GRADES.indexOf(b.grade);
+      if (gradeDiff !== 0) return gradeDiff;
+
+      const semDiff = SEMESTERS.indexOf(a.semester) - SEMESTERS.indexOf(b.semester);
+      if (semDiff !== 0) return semDiff;
+
+      return EXAM_TYPES.indexOf(a.examType) - EXAM_TYPES.indexOf(b.examType);
+    });
+  }, [examRecords]);
+
   // 과목별 시기별 비교: 실제로 점수가 입력된 시험 기록만 시간순으로 추출
   const recordedSubjectHistory = useMemo(() => {
     const gradeOrder = (g: GradeKey) => GRADES.indexOf(g);
@@ -1414,10 +1427,10 @@ export default function App() {
                     <span>시험별 상세 기록 ({examRecords.length})</span>
                   </h4>
                   <div className="score-list">
-                    {examRecords.length === 0 ? (
+                    {sortedExamRecords.length === 0 ? (
                       <p className="empty-msg">등록된 시험 기록이 없어요.</p>
                     ) : (
-                      examRecords.map((exam) => (
+                      sortedExamRecords.map((exam) => (
                         <div key={exam.id} className="score-card">
                           <div className="score-card-header">
                             <div>
