@@ -673,6 +673,16 @@ export default function App() {
     return items;
   }, [examRecords, compareSubject]);
 
+  const allKnownSubjects = useMemo(() => {
+    const fromRecords: string[] = [];
+    examRecords.forEach((rec) => {
+      Object.keys(rec.scores || {}).forEach((k) => {
+        if (!fromRecords.includes(k)) fromRecords.push(k);
+      });
+    });
+    return [...subjects, ...fromRecords.filter((k) => !subjects.includes(k))];
+  }, [subjects, examRecords]);
+
   // 시간표 수정 및 저장 (본인 전용)
   const handleStartEditTimetable = () => {
     if (!requireOwner()) return;
@@ -1391,7 +1401,7 @@ export default function App() {
                       value={compareSubject}
                       onChange={(e) => setCompareSubject(e.target.value)}
                     >
-                      {subjects.map((subj) => (
+                      {allKnownSubjects.map((subj) => (
                         <option key={subj} value={subj}>
                           {subj}
                         </option>
@@ -1449,9 +1459,16 @@ export default function App() {
                           </div>
 
                           <div className="score-bars">
-                            {subjects
-                              .filter((subj) => typeof exam.scores?.[subj] === 'number' && !Number.isNaN(exam.scores[subj]))
-                              .map((subj) => {
+                            {(() => {
+                              const scoreEntries = Object.entries(exam.scores || {}).filter(
+                                ([, val]) => typeof val === 'number' && !Number.isNaN(val)
+                              );
+                              const orderedKeys = [
+                                ...subjects.filter((s) => scoreEntries.some(([k]) => k === s)),
+                                ...scoreEntries.map(([k]) => k).filter((k) => !subjects.includes(k)),
+                              ];
+
+                              return orderedKeys.map((subj) => {
                                 const numVal = exam.scores[subj];
                                 return (
                                   <div key={subj} className="bar-row">
@@ -1462,7 +1479,8 @@ export default function App() {
                                     <span className="bar-value">{numVal}점</span>
                                   </div>
                                 );
-                              })}
+                              });
+                            })()}
                           </div>
                         </div>
                       ))
