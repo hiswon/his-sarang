@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { db } from './firebase';
 import {
   collection,
@@ -35,6 +35,7 @@ import {
   Check,
   X,
   GraduationCap,
+  TrendingUp,
 } from 'lucide-react';
 import './App.css';
 
@@ -62,17 +63,17 @@ interface Todo {
   completed: boolean;
 }
 
+type GradeKey = '중1' | '중2' | '중3' | '고1' | '고2' | '고3';
+type SemesterKey = '1학기' | '2학기';
+type ExamTypeKey = '중간고사' | '기말고사';
+
 interface ExamScore {
   id: string;
+  grade: GradeKey;
+  semester: SemesterKey;
+  examType: ExamTypeKey;
   examName: string;
-  subjects: {
-    국어: number;
-    영어: number;
-    수학: number;
-    과학: number;
-    사회: number;
-    역사: number;
-  };
+  scores: Record<string, number>;
 }
 
 interface DdayItem {
@@ -84,8 +85,23 @@ interface DdayItem {
 type DayKey = '월' | '화' | '수' | '목' | '금';
 type TimetableData = Record<DayKey, string[]>;
 
-const SUBJECT_LIST = ['국어', '영어', '수학', '과학', '사회', '역사'] as const;
+interface TabVisibility {
+  todo: boolean;
+  scores: boolean;
+  timetable: boolean;
+}
+
+const GRADES: GradeKey[] = ['중1', '중2', '중3', '고1', '고2', '고3'];
+const SEMESTERS: SemesterKey[] = ['1학기', '2학기'];
+const EXAM_TYPES: ExamTypeKey[] = ['중간고사', '기말고사'];
+const DEFAULT_SUBJECTS = ['국어', '영어', '수학', '과학', '사회', '역사'];
 const DAYS: DayKey[] = ['월', '화', '수', '목', '금'];
+
+const DEFAULT_VISIBILITY: TabVisibility = {
+  todo: true,
+  scores: true,
+  timetable: true,
+};
 
 const DEFAULT_DDAYS: DdayItem[] = [
   { id: 'default-highschool', title: '고등학교 입학', date: '2027-03-02' },
@@ -102,7 +118,7 @@ const DEFAULT_TIMETABLE: TimetableData = {
 export default function App() {
   const [activeTab, setActiveTab] = useState<'diary' | 'todo' | 'scores' | 'timetable'>('diary');
 
-  // 본인 인증 상태 (겉으로 잠금 화면을 드러내지 않고 '본인' 버튼 클릭 시에만 인증창 표시)
+  // 본인 인증 상태
   const [diaryPassword, setDiaryPassword] = useState(
     () => localStorage.getItem('diaryPassword') || '0802'
   );
@@ -113,6 +129,9 @@ export default function App() {
   const [isChangingPw, setIsChangingPw] = useState(false);
   const [newPasswordInput, setNewPasswordInput] = useState('');
 
+  // 스터디 / 성적표 / 시간표 게시 여부 (숨김 시 외부인에게 미노출)
+  const [tabVisibility, setTabVisibility] = useState<TabVisibility>(DEFAULT_VISIBILITY);
+
   // 다중 디데이 상태 (본인만 추가/삭제 가능)
   const [ddays, setDdays] = useState<DdayItem[]>(() => {
     try {
@@ -122,7 +141,7 @@ export default function App() {
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       }
     } catch {
-      // ignore parse error
+      // ignore
     }
     return DEFAULT_DDAYS;
   });
@@ -135,7 +154,7 @@ export default function App() {
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [mood, setMood] = useState('😊');
-  const [isPublishedInput, setIsPublishedInput] = useState(true);
+  const [publishChoice, setPublishChoice] = useState<'published' | 'hidden'>('published');
 
   // 공개 일기 댓글 & 별점 상태
   const [commentsByDiary, setCommentsByDiary] = useState<Record<string, CommentItem[]>>({});
@@ -154,16 +173,14 @@ export default function App() {
   const [todoInput, setTodoInput] = useState('');
 
   // 성적 기록장 상태
-  const [scores, setScores] = useState<ExamScore[]>([]);
-  const [selectedExam, setSelectedExam] = useState('1학기 중간고사');
-  const [subjectInputs, setSubjectInputs] = useState<Record<string, string>>({
-    국어: '',
-    영어: '',
-    수학: '',
-    과학: '',
-    사회: '',
-    역사: '',
-  });
+  const [subjects, setSubjects] = useState<string[]>(DEFAULT_SUBJECTS);
+  const [newSubjectName, setNewSubjectName] = useState('');
+  const [examRecords, setExamRecords] = useState<ExamScore[]>([]);
+  const [selectedGrade, setSelectedGrade] = useState<GradeKey>('중3');
+  const [selectedSemester, setSelectedSemester] = useState<SemesterKey>('1학기');
+  const [selectedExamType, setSelectedExamType] = useState<ExamTypeKey>('중간고사');
+  const [subjectScoreInputs, setSubjectScoreInputs] = useState<Record<string, string>>({});
+  const [compareSubject, setCompareSubject] = useState<string>('국어');
 
   // 주간 시간표 상태
   const [timetable, setTimetable] = useState<TimetableData>(DEFAULT_TIMETABLE);
@@ -172,9 +189,47 @@ export default function App() {
   useEffect(() => {
     fetchDiaries();
     fetchTodos();
-    fetchScores();
+    fetchSubjectsAndScores();
     fetchTimetable();
+    fetchTabVisibility();
   }, []);
+
+  useEffect(() => {
+    if (subjects.length > 0 && !subjects.includes(compareSubject)) {
+      setCompareSubject(subjects[0]);
+    }
+  }, [subjects, compareSubject]);
+
+  const requireOwner = () => {
+    if (!isOwnerUnlocked) {
+      setShowOwnerAuthModal(true);
+      setPasswordError('사랑이 본인 인증 후 이용할 수 있어요.');
+      return false;
+    }
+    return true;
+  };
+
+  const fetchTabVisibility = async () => {
+    const snap = await getDoc(doc(db, 'settings', 'tabVisibility'));
+    if (snap.exists()) {
+      const data = snap.data() as Partial<TabVisibility>;
+      setTabVisibility({
+        todo: data.todo ?? true,
+        scores: data.scores ?? true,
+        timetable: data.timetable ?? true,
+      });
+    }
+  };
+
+  const handleToggleTabVisibility = async (key: keyof TabVisibility) => {
+    if (!requireOwner()) return;
+    const next: TabVisibility = {
+      ...tabVisibility,
+      [key]: !tabVisibility[key],
+    };
+    setTabVisibility(next);
+    await setDoc(doc(db, 'settings', 'tabVisibility'), next);
+  };
 
   const fetchCommentsForDiary = async (diaryId: string) => {
     const q = query(collection(db, 'diaries', diaryId, 'comments'), orderBy('createdAt', 'asc'));
@@ -203,11 +258,31 @@ export default function App() {
     setTodos(list);
   };
 
-  const fetchScores = async () => {
+  const fetchSubjectsAndScores = async () => {
+    const subjSnap = await getDoc(doc(db, 'settings', 'subjects'));
+    if (subjSnap.exists() && Array.isArray(subjSnap.data().list) && subjSnap.data().list.length > 0) {
+      setSubjects(subjSnap.data().list as string[]);
+    }
+
     const q = query(collection(db, 'scores'), orderBy('createdAt', 'asc'));
     const snapshot = await getDocs(q);
-    const list = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as ExamScore));
-    setScores(list);
+    const list = snapshot.docs.map((d) => {
+      const data = d.data();
+      const rawScores = (data.scores || data.subjects || {}) as Record<string, number>;
+      const grade = (data.grade || '중3') as GradeKey;
+      const semester = (data.semester || '1학기') as SemesterKey;
+      const examType = (data.examType || '중간고사') as ExamTypeKey;
+      const examName = data.examName || `${grade} ${semester} ${examType}`;
+      return {
+        id: d.id,
+        grade,
+        semester,
+        examType,
+        examName,
+        scores: rawScores,
+      } as ExamScore;
+    });
+    setExamRecords(list);
   };
 
   const fetchTimetable = async () => {
@@ -237,7 +312,7 @@ export default function App() {
 
   const handleAddDday = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isOwnerUnlocked) return;
+    if (!requireOwner()) return;
     if (!newDdayTitle.trim() || !newDdayDate) return;
 
     const item: DdayItem = {
@@ -250,7 +325,7 @@ export default function App() {
   };
 
   const handleDeleteDday = (id: string) => {
-    if (!isOwnerUnlocked) return;
+    if (!requireOwner()) return;
     if (ddays.length <= 1) {
       alert('최소 1개의 디데이는 남겨두어야 해요!');
       return;
@@ -297,10 +372,10 @@ export default function App() {
     alert('비밀번호가 변경되었어요!');
   };
 
-  // 일기 저장 / 공개 전환 / 삭제
+  // 일기 저장 / 게시·숨김 전환 / 삭제 (본인 전용)
   const handleAddDiary = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isOwnerUnlocked) return;
+    if (!requireOwner()) return;
     if (!title.trim() || !content.trim()) return;
 
     const todayStr = new Date().toLocaleDateString('ko-KR', {
@@ -315,7 +390,7 @@ export default function App() {
       content,
       mood,
       date: todayStr,
-      isPublished: isPublishedInput,
+      isPublished: publishChoice === 'published',
       ratingSum: 0,
       ratingCount: 0,
       createdAt: Timestamp.now(),
@@ -326,22 +401,22 @@ export default function App() {
     fetchDiaries();
   };
 
-  const handleTogglePublish = async (diary: Diary) => {
-    if (!isOwnerUnlocked) return;
-    await updateDoc(doc(db, 'diaries', diary.id), {
-      isPublished: !diary.isPublished,
+  const handleSetPublishStatus = async (diaryId: string, nextPublished: boolean) => {
+    if (!requireOwner()) return;
+    await updateDoc(doc(db, 'diaries', diaryId), {
+      isPublished: nextPublished,
     });
     fetchDiaries();
   };
 
   const handleDeleteDiary = async (id: string) => {
-    if (!isOwnerUnlocked) return;
-    if (!window.confirm('이 게시글을 정말 삭제할까요?')) return;
+    if (!requireOwner()) return;
+    if (!window.confirm('이 글을 정말 삭제할까요?')) return;
     await deleteDoc(doc(db, 'diaries', id));
     fetchDiaries();
   };
 
-  // 공개 일기 별점 주기 (1~5점)
+  // 공개 일기 별점 주기 (방문자/본인 모두 가능)
   const handleRateDiary = async (diary: Diary, stars: number) => {
     const prevStar = ratedDiaryIds[diary.id] || 0;
     const currentSum = diary.ratingSum || 0;
@@ -368,7 +443,7 @@ export default function App() {
     fetchDiaries();
   };
 
-  // 공개 일기 댓글 등록 및 삭제(본인 전용)
+  // 공개 일기 댓글 등록(누구나) 및 삭제(본인 전용)
   const handleAddComment = async (e: React.FormEvent, diaryId: string) => {
     e.preventDefault();
     const author = (commentAuthor[diaryId] || '').trim() || '방문자';
@@ -394,19 +469,20 @@ export default function App() {
   };
 
   const handleDeleteComment = async (diaryId: string, commentId: string) => {
-    if (!isOwnerUnlocked) return;
+    if (!requireOwner()) return;
     if (!window.confirm('이 댓글을 삭제할까요?')) return;
     await deleteDoc(doc(db, 'diaries', diaryId, 'comments', commentId));
     fetchCommentsForDiary(diaryId);
   };
 
-  // 할 일 CRUD
+  // 할 일 CRUD (본인 전용)
   const handleAddTodo = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!requireOwner()) return;
     if (!todoInput.trim()) return;
 
     await addDoc(collection(db, 'todos'), {
-      text: todoInput,
+      text: todoInput.trim(),
       completed: false,
       createdAt: Timestamp.now(),
     });
@@ -416,6 +492,7 @@ export default function App() {
   };
 
   const handleToggleTodo = async (todo: Todo) => {
+    if (!requireOwner()) return;
     await updateDoc(doc(db, 'todos', todo.id), {
       completed: !todo.completed,
     });
@@ -423,52 +500,172 @@ export default function App() {
   };
 
   const handleDeleteTodo = async (id: string) => {
+    if (!requireOwner()) return;
     await deleteDoc(doc(db, 'todos', id));
     fetchTodos();
   };
 
-  // 성적 CRUD
+  // 과목 추가 / 삭제 (본인 전용)
+  const handleAddSubject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!requireOwner()) return;
+    const trimmed = newSubjectName.trim();
+    if (!trimmed) return;
+    if (subjects.includes(trimmed)) {
+      alert('이미 등록된 과목이에요!');
+      return;
+    }
+
+    const updated = [...subjects, trimmed];
+    setSubjects(updated);
+    setNewSubjectName('');
+    await setDoc(doc(db, 'settings', 'subjects'), { list: updated });
+  };
+
+  const handleDeleteSubject = async (subjToRemove: string) => {
+    if (!requireOwner()) return;
+    if (subjects.length <= 1) {
+      alert('최소 1개의 과목은 남겨두어야 해요!');
+      return;
+    }
+    if (!window.confirm(`'${subjToRemove}' 과목을 목록에서 삭제할까요?`)) return;
+
+    const updated = subjects.filter((s) => s !== subjToRemove);
+    setSubjects(updated);
+    await setDoc(doc(db, 'settings', 'subjects'), { list: updated });
+  };
+
+  // 성적 저장 / 삭제 (본인 전용)
   const handleSaveScore = async (e: React.FormEvent) => {
     e.preventDefault();
-    const parsedSubjects = {
-      국어: Math.min(100, Math.max(0, Number(subjectInputs.국어) || 0)),
-      영어: Math.min(100, Math.max(0, Number(subjectInputs.영어) || 0)),
-      수학: Math.min(100, Math.max(0, Number(subjectInputs.수학) || 0)),
-      과학: Math.min(100, Math.max(0, Number(subjectInputs.과학) || 0)),
-      사회: Math.min(100, Math.max(0, Number(subjectInputs.사회) || 0)),
-      역사: Math.min(100, Math.max(0, Number(subjectInputs.역사) || 0)),
-    };
+    if (!requireOwner()) return;
 
-    const existing = scores.find((s) => s.examName === selectedExam);
+    const parsedScores: Record<string, number> = {};
+    let hasAnyScore = false;
+
+    subjects.forEach((subj) => {
+      const raw = subjectScoreInputs[subj];
+      if (raw !== undefined && raw !== '') {
+        parsedScores[subj] = Math.min(100, Math.max(0, Number(raw) || 0));
+        hasAnyScore = true;
+      }
+    });
+
+    if (!hasAnyScore) {
+      alert('최소 한 과목 이상의 점수를 입력해 주세요!');
+      return;
+    }
+
+    const examName = `${selectedGrade} ${selectedSemester} ${selectedExamType}`;
+    const existing = examRecords.find(
+      (r) =>
+        r.grade === selectedGrade &&
+        r.semester === selectedSemester &&
+        r.examType === selectedExamType
+    );
+
     if (existing) {
       await updateDoc(doc(db, 'scores', existing.id), {
-        subjects: parsedSubjects,
+        grade: selectedGrade,
+        semester: selectedSemester,
+        examType: selectedExamType,
+        examName,
+        scores: { ...existing.scores, ...parsedScores },
       });
     } else {
       await addDoc(collection(db, 'scores'), {
-        examName: selectedExam,
-        subjects: parsedSubjects,
+        grade: selectedGrade,
+        semester: selectedSemester,
+        examType: selectedExamType,
+        examName,
+        scores: parsedScores,
         createdAt: Timestamp.now(),
       });
     }
 
-    setSubjectInputs({ 국어: '', 영어: '', 수학: '', 과학: '', 사회: '', 역사: '' });
-    fetchScores();
+    setSubjectScoreInputs({});
+    fetchSubjectsAndScores();
   };
 
   const handleDeleteScore = async (id: string) => {
+    if (!requireOwner()) return;
     if (!window.confirm('이 시험 성적 기록을 삭제할까요?')) return;
     await deleteDoc(doc(db, 'scores', id));
-    fetchScores();
+    fetchSubjectsAndScores();
   };
 
-  const getAverage = (subjects: ExamScore['subjects']) => {
-    const values = Object.values(subjects);
-    const sum = values.reduce((acc, cur) => acc + cur, 0);
-    return (sum / values.length).toFixed(1);
+  const getExamAverage = (recordScores: Record<string, number>) => {
+    const vals = Object.values(recordScores).filter((v) => typeof v === 'number' && !Number.isNaN(v));
+    if (vals.length === 0) return '0.0';
+    return (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1);
   };
 
-  // 시간표 수정 및 저장
+  // 학년별 평균 계산 (중1 ~ 고3)
+  const gradeAverages = useMemo(() => {
+    return GRADES.map((grade) => {
+      const matching = examRecords.filter((r) => r.grade === grade);
+      const allVals: number[] = [];
+      matching.forEach((rec) => {
+        Object.values(rec.scores || {}).forEach((v) => {
+          if (typeof v === 'number' && !Number.isNaN(v)) allVals.push(v);
+        });
+      });
+      const avg =
+        allVals.length > 0
+          ? (allVals.reduce((acc, cur) => acc + cur, 0) / allVals.length).toFixed(1)
+          : null;
+      return {
+        grade,
+        examCount: matching.length,
+        avg,
+      };
+    });
+  }, [examRecords]);
+
+  // 과목별 시기별 비교: 실제로 점수가 입력된 시험 기록만 시간순으로 추출
+  const recordedSubjectHistory = useMemo(() => {
+    const gradeOrder = (g: GradeKey) => GRADES.indexOf(g);
+    const semOrder = (s: SemesterKey) => SEMESTERS.indexOf(s);
+    const examOrder = (e: ExamTypeKey) => EXAM_TYPES.indexOf(e);
+
+    const items: {
+      id: string;
+      label: string;
+      score: number;
+    }[] = [];
+
+    examRecords.forEach((rec) => {
+      const val = rec.scores?.[compareSubject];
+      if (typeof val === 'number' && !Number.isNaN(val)) {
+        items.push({
+          id: rec.id,
+          label: `${rec.grade} ${rec.semester} ${rec.examType}`,
+          score: val,
+        });
+      }
+    });
+
+    items.sort((a, b) => {
+      const recA = examRecords.find((r) => r.id === a.id)!;
+      const recB = examRecords.find((r) => r.id === b.id)!;
+      if (gradeOrder(recA.grade) !== gradeOrder(recB.grade)) {
+        return gradeOrder(recA.grade) - gradeOrder(recB.grade);
+      }
+      if (semOrder(recA.semester) !== semOrder(recB.semester)) {
+        return semOrder(recA.semester) - semOrder(recB.semester);
+      }
+      return examOrder(recA.examType) - examOrder(recB.examType);
+    });
+
+    return items;
+  }, [examRecords, compareSubject]);
+
+  // 시간표 수정 및 저장 (본인 전용)
+  const handleStartEditTimetable = () => {
+    if (!requireOwner()) return;
+    setIsEditingTimetable(true);
+  };
+
   const handleTimetableChange = (day: DayKey, periodIdx: number, value: string) => {
     setTimetable((prev) => {
       const updatedDay = [...prev[day]];
@@ -478,12 +675,13 @@ export default function App() {
   };
 
   const handleSaveTimetable = async () => {
+    if (!requireOwner()) return;
     await setDoc(doc(db, 'settings', 'timetable'), timetable);
     setIsEditingTimetable(false);
   };
 
   const publishedDiaries = diaries.filter((d) => d.isPublished);
-  const privateDiaries = diaries.filter((d) => !d.isPublished);
+  const hiddenDiaries = diaries.filter((d) => !d.isPublished);
 
   return (
     <div className="page-wrapper">
@@ -499,7 +697,7 @@ export default function App() {
             {isOwnerUnlocked ? (
               <>
                 <Unlock size={14} />
-                <span>본인 모드 ON</span>
+                <span>사랑이 로그인 중</span>
               </>
             ) : (
               <>
@@ -510,7 +708,7 @@ export default function App() {
           </button>
         </div>
 
-        {/* '본인' 버튼 클릭 시에만 열리는 깔끔한 인증창 */}
+        {/* '본인' 버튼 클릭 시에만 열리는 인증창 */}
         {showOwnerAuthModal && !isOwnerUnlocked && (
           <div className="owner-auth-popover">
             <form onSubmit={handleUnlockOwner} className="owner-auth-form">
@@ -523,7 +721,7 @@ export default function App() {
                 autoFocus
               />
               <button type="submit" className="btn-small">
-                확인
+                로그인
               </button>
               <button
                 type="button"
@@ -542,10 +740,10 @@ export default function App() {
         <header className="header">
           <div className="title-badge">
             <Sparkles size={15} />
-            <span>열여섯 다이어리 & 아카이브</span>
+            <span>사랑이의 성장 다이어리</span>
           </div>
-          <h1>사랑이의 중3 이야기</h1>
-          <p className="subtitle">소중한 하루의 기록, 그리고 반짝이는 목표들</p>
+          <h1>사랑이의 학교 & 일상</h1>
+          <p className="subtitle">소중한 하루의 기록, 목표, 그리고 성적 성장 노트</p>
 
           <div className="dday-panel">
             <div className="dday-panel-top">
@@ -588,14 +786,13 @@ export default function App() {
               ))}
             </div>
 
-            {/* 본인 인증 후에만 열리는 디데이 추가 폼 */}
             {isOwnerUnlocked && isManagingDday && (
               <form onSubmit={handleAddDday} className="dday-add-form">
                 <input
                   type="text"
                   value={newDdayTitle}
                   onChange={(e) => setNewDdayTitle(e.target.value)}
-                  placeholder="기념일 이름 (예: 생일, 중간고사)"
+                  placeholder="기념일 이름 (예: 생일, 기말고사)"
                   required
                 />
                 <input
@@ -644,15 +841,14 @@ export default function App() {
           </button>
         </nav>
 
-        {/* 1. 이야기(게시판 + 본인 전용 비밀 일기장) 탭 */}
+        {/* 1. 이야기(게시판 + 본인 전용 글쓰기/게시·숨김 관리) 탭 */}
         {activeTab === 'diary' && (
           <main className="content-section">
-            {/* 본인 인증 시에만 나타나는 비밀 일기 작성 및 비밀글 보관함 */}
             {isOwnerUnlocked && (
               <section className="owner-diary-workspace">
                 <div className="diary-security-bar">
                   <span className="workspace-badge">
-                    <Sparkles size={14} /> 사랑이 전용 공간
+                    <Sparkles size={14} /> 사랑이 글쓰기 & 공개 설정
                   </span>
                   <div className="security-actions">
                     <button
@@ -667,7 +863,7 @@ export default function App() {
                       className="btn-outline"
                       onClick={handleOwnerButtonClick}
                     >
-                      <Lock size={13} /> 나가기
+                      <Lock size={13} /> 로그아웃
                     </button>
                   </div>
                 </div>
@@ -704,44 +900,59 @@ export default function App() {
                     </select>
                   </div>
                   <textarea
-                    placeholder="오늘 학교에서 있었던 일, 기분, 생각들을 자유롭게 기록해 봐..."
+                    placeholder="오늘 있었던 일, 생각, 기록들을 자유롭게 적어봐..."
                     value={content}
                     onChange={(e) => setContent(e.target.value)}
                     rows={4}
                     required
                   />
-                  <label className="publish-checkbox-label">
-                    <input
-                      type="checkbox"
-                      checked={isPublishedInput}
-                      onChange={(e) => setIsPublishedInput(e.target.checked)}
-                    />
-                    <Globe size={15} className="icon-pink" />
-                    <span>게시하기 (체크 해제 시 나만 보는 비공개 일기로 저장돼요)</span>
-                  </label>
+
+                  <div className="publish-choice-row">
+                    <span className="publish-choice-label">공개 여부:</span>
+                    <label className="radio-pill">
+                      <input
+                        type="radio"
+                        name="publishChoice"
+                        checked={publishChoice === 'published'}
+                        onChange={() => setPublishChoice('published')}
+                      />
+                      <Globe size={14} />
+                      <span>게시</span>
+                    </label>
+                    <label className="radio-pill">
+                      <input
+                        type="radio"
+                        name="publishChoice"
+                        checked={publishChoice === 'hidden'}
+                        onChange={() => setPublishChoice('hidden')}
+                      />
+                      <EyeOff size={14} />
+                      <span>숨김</span>
+                    </label>
+                  </div>
+
                   <button type="submit" className="btn-primary">
                     <Plus size={17} /> 기록 저장하기
                   </button>
                 </form>
 
-                {/* 나만 보는 비공개 일기 목록 */}
-                {privateDiaries.length > 0 && (
+                {hiddenDiaries.length > 0 && (
                   <div className="private-box">
                     <h3 className="section-subheading">
-                      <Lock size={15} className="icon-pink" />
-                      <span>나만 보는 비밀 일기 ({privateDiaries.length})</span>
+                      <EyeOff size={15} className="icon-pink" />
+                      <span>숨김 보관 글 ({hiddenDiaries.length})</span>
                     </h3>
                     <div className="diary-list">
-                      {privateDiaries.map((item) => (
+                      {hiddenDiaries.map((item) => (
                         <div key={item.id} className="diary-card private-card">
                           <div className="diary-card-header">
                             <span className="diary-mood">{item.mood}</span>
                             <h3>{item.title}</h3>
-                            <span className="status-badge private">비공개</span>
+                            <span className="status-badge private">숨김</span>
                             <button
                               onClick={() => handleDeleteDiary(item.id)}
                               className="btn-icon-delete"
-                              title="일기 삭제"
+                              title="글 삭제"
                             >
                               <Trash2 size={15} />
                             </button>
@@ -752,9 +963,9 @@ export default function App() {
                             <button
                               type="button"
                               className="btn-outline"
-                              onClick={() => handleTogglePublish(item)}
+                              onClick={() => handleSetPublishStatus(item.id, true)}
                             >
-                              <Globe size={13} /> 게시글로 공개하기
+                              <Globe size={13} /> 게시하기
                             </button>
                           </div>
                         </div>
@@ -765,17 +976,16 @@ export default function App() {
               </section>
             )}
 
-            {/* 일반 방문자와 본인 모두에게 자연스럽게 보이는 공개 게시글 피드 */}
             <section className="public-feed-section">
               <div className="feed-header-row">
                 <h3 className="section-subheading">
                   <Sparkles size={16} className="icon-pink" />
-                  <span>오늘의 이야기 ({publishedDiaries.length})</span>
+                  <span>게시된 이야기 ({publishedDiaries.length})</span>
                 </h3>
               </div>
 
               {publishedDiaries.length === 0 ? (
-                <p className="empty-msg">아직 올라온 이야기가 없어요. 곧 멋진 글이 올라올 거예요 ✨</p>
+                <p className="empty-msg">아직 게시된 이야기가 없어요. 곧 멋진 글이 올라올 거예요 ✨</p>
               ) : (
                 <div className="diary-list">
                   {publishedDiaries.map((pub) => {
@@ -804,10 +1014,10 @@ export default function App() {
                               <button
                                 type="button"
                                 className="btn-mini-ghost"
-                                onClick={() => handleTogglePublish(pub)}
-                                title="비공개로 전환"
+                                onClick={() => handleSetPublishStatus(pub.id, false)}
+                                title="숨김으로 전환"
                               >
-                                <EyeOff size={13} /> 숨기기
+                                <EyeOff size={13} /> 숨김
                               </button>
                               <button
                                 type="button"
@@ -815,7 +1025,7 @@ export default function App() {
                                 onClick={() => handleDeleteDiary(pub.id)}
                                 title="게시글 삭제"
                               >
-                                <Trash2 size={13} /> 글 삭제
+                                <Trash2 size={13} /> 삭제
                               </button>
                             </div>
                           )}
@@ -823,7 +1033,6 @@ export default function App() {
 
                         <p className="diary-body">{pub.content}</p>
 
-                        {/* 별점 주기 */}
                         <div className="star-rating-box">
                           <span className="star-label">별점 응원</span>
                           <div className="star-buttons">
@@ -846,7 +1055,6 @@ export default function App() {
                           {myStar > 0 && <span className="my-star-hint">{myStar}점 완료</span>}
                         </div>
 
-                        {/* 댓글 목록 및 작성 (본인 인증 시 악성 댓글 삭제 아이콘 표시) */}
                         <div className="comments-box">
                           <div className="comments-title">
                             <MessageCircleHeart size={14} className="icon-pink" />
@@ -896,7 +1104,7 @@ export default function App() {
                             <input
                               type="text"
                               className="comment-text-input"
-                              placeholder="따뜻한 댓글을 남겨보세요!"
+                              placeholder="응원 댓글을 남겨보세요!"
                               value={commentText[pub.id] || ''}
                               onChange={(e) =>
                                 setCommentText((prev) => ({ ...prev, [pub.id]: e.target.value }))
@@ -916,191 +1124,430 @@ export default function App() {
           </main>
         )}
 
-        {/* 2. 할 일 목록 화면 */}
+        {/* 2. 스터디 탭: 숨김일 때는 숨김 처리, 본인 로그인 시에만 작성/체크/삭제 가능 */}
         {activeTab === 'todo' && (
           <main className="content-section">
-            <form onSubmit={handleAddTodo} className="todo-form">
-              <input
-                type="text"
-                placeholder="오늘 끝낼 공부나 할 일을 적어보세요! (예: 영단어 30개 암기)"
-                value={todoInput}
-                onChange={(e) => setTodoInput(e.target.value)}
-              />
-              <button type="submit" className="btn-primary">
-                <Plus size={16} /> 추가
-              </button>
-            </form>
-
-            <ul className="todo-list">
-              {todos.length === 0 ? (
-                <p className="empty-msg">등록된 할 일이 없어요. 오늘의 목표를 세워봐요! 💪</p>
-              ) : (
-                todos.map((todo) => (
-                  <li key={todo.id} className={`todo-item ${todo.completed ? 'completed' : ''}`}>
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={todo.completed}
-                        onChange={() => handleToggleTodo(todo)}
-                      />
-                      <span>{todo.text}</span>
-                    </label>
-                    <button
-                      onClick={() => handleDeleteTodo(todo.id)}
-                      className="btn-icon-delete"
-                      aria-label="삭제"
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  </li>
-                ))
+            <div className="tab-top-toolbar">
+              <h3>
+                <CheckSquare size={17} className="icon-pink" />
+                <span>스터디 목표</span>
+              </h3>
+              {isOwnerUnlocked && (
+                <button
+                  type="button"
+                  className="btn-outline"
+                  onClick={() => handleToggleTabVisibility('todo')}
+                >
+                  {tabVisibility.todo ? (
+                    <>
+                      <EyeOff size={13} /> 숨기기
+                    </>
+                  ) : (
+                    <>
+                      <Globe size={13} /> 게시하기
+                    </>
+                  )}
+                </button>
               )}
-            </ul>
+            </div>
+
+            {!tabVisibility.todo && !isOwnerUnlocked ? (
+              <p className="empty-msg">현재 비공개로 숨겨진 공간이에요.</p>
+            ) : (
+              <>
+                {!tabVisibility.todo && isOwnerUnlocked && (
+                  <div className="hidden-state-badge">
+                    <EyeOff size={13} /> 현재 외부인에게 숨김 처리됨 (나만 보는 중)
+                  </div>
+                )}
+
+                {isOwnerUnlocked && (
+                  <form onSubmit={handleAddTodo} className="todo-form">
+                    <input
+                      type="text"
+                      placeholder="오늘 끝낼 공부나 할 일을 적어보세요! (예: 영단어 30개 암기)"
+                      value={todoInput}
+                      onChange={(e) => setTodoInput(e.target.value)}
+                    />
+                    <button type="submit" className="btn-primary">
+                      <Plus size={16} /> 추가
+                    </button>
+                  </form>
+                )}
+
+                <ul className="todo-list">
+                  {todos.length === 0 ? (
+                    <p className="empty-msg">등록된 스터디 할 일이 없어요.</p>
+                  ) : (
+                    todos.map((todo) => (
+                      <li key={todo.id} className={`todo-item ${todo.completed ? 'completed' : ''}`}>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={todo.completed}
+                            onChange={() => handleToggleTodo(todo)}
+                            disabled={!isOwnerUnlocked}
+                          />
+                          <span>{todo.text}</span>
+                        </label>
+                        {isOwnerUnlocked && (
+                          <button
+                            onClick={() => handleDeleteTodo(todo.id)}
+                            className="btn-icon-delete"
+                            aria-label="삭제"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        )}
+                      </li>
+                    ))
+                  )}
+                </ul>
+              </>
+            )}
           </main>
         )}
 
-        {/* 3. 중간·기말고사 성적 기록장 & 그래프 */}
+        {/* 3. 성적표 탭: 숨김일 때는 숨김 처리, 본인 로그인 시에만 작성/과목관리 가능 */}
         {activeTab === 'scores' && (
           <main className="content-section">
-            <form onSubmit={handleSaveScore} className="score-form">
-              <div className="score-form-header">
-                <label htmlFor="exam-select">
-                  <GraduationCap size={17} className="icon-pink" />
-                  <span>시험 선택</span>
-                </label>
-                <select
-                  id="exam-select"
-                  value={selectedExam}
-                  onChange={(e) => setSelectedExam(e.target.value)}
+            <div className="tab-top-toolbar">
+              <h3>
+                <BarChart3 size={17} className="icon-pink" />
+                <span>성적 기록 & 분석</span>
+              </h3>
+              {isOwnerUnlocked && (
+                <button
+                  type="button"
+                  className="btn-outline"
+                  onClick={() => handleToggleTabVisibility('scores')}
                 >
-                  <option value="1학기 중간고사">1학기 중간고사</option>
-                  <option value="1학기 기말고사">1학기 기말고사</option>
-                  <option value="2학기 중간고사">2학기 중간고사</option>
-                  <option value="2학기 기말고사">2학기 기말고사</option>
-                </select>
-              </div>
+                  {tabVisibility.scores ? (
+                    <>
+                      <EyeOff size={13} /> 숨기기
+                    </>
+                  ) : (
+                    <>
+                      <Globe size={13} /> 게시하기
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
 
-              <div className="subject-inputs-grid">
-                {SUBJECT_LIST.map((subj) => (
-                  <div key={subj} className="subject-input-item">
-                    <span>{subj}</span>
-                    <input
-                      type="number"
-                      min="0"
-                      max="100"
-                      placeholder="점수"
-                      value={subjectInputs[subj]}
-                      onChange={(e) =>
-                        setSubjectInputs((prev) => ({ ...prev, [subj]: e.target.value }))
-                      }
-                      required
-                    />
+            {!tabVisibility.scores && !isOwnerUnlocked ? (
+              <p className="empty-msg">현재 비공개로 숨겨진 공간이에요.</p>
+            ) : (
+              <>
+                {!tabVisibility.scores && isOwnerUnlocked && (
+                  <div className="hidden-state-badge">
+                    <EyeOff size={13} /> 현재 외부인에게 숨김 처리됨 (나만 보는 중)
                   </div>
-                ))}
-              </div>
-              <button type="submit" className="btn-primary">
-                <BarChart3 size={16} /> 성적 기록 및 그래프 반영
-              </button>
-            </form>
+                )}
 
-            <div className="score-list">
-              {scores.length === 0 ? (
-                <p className="empty-msg">아직 입력된 시험 점수가 없어요. 목표 점수를 기록해 봐요! 📈</p>
-              ) : (
-                scores.map((exam) => (
-                  <div key={exam.id} className="score-card">
-                    <div className="score-card-header">
-                      <div>
-                        <h3>{exam.examName}</h3>
-                        <span className="score-avg">평균 {getAverage(exam.subjects)}점</span>
+                {/* 학년별 평균 (중1 ~ 고3) */}
+                <section className="grade-avg-section">
+                  <h4 className="section-subheading">
+                    <GraduationCap size={16} className="icon-pink" />
+                    <span>학년별 평균 (중1 ~ 고3)</span>
+                  </h4>
+                  <div className="grade-avg-grid">
+                    {gradeAverages.map((item) => (
+                      <div key={item.grade} className="grade-avg-card">
+                        <span className="grade-tag">{item.grade}</span>
+                        <strong className="grade-score">
+                          {item.avg !== null ? `${item.avg}점` : '-'}
+                        </strong>
+                        <span className="grade-sub-count">
+                          {item.examCount > 0 ? `${item.examCount}회 시험` : '기록 없음'}
+                        </span>
                       </div>
-                      <button
-                        onClick={() => handleDeleteScore(exam.id)}
-                        className="btn-icon-delete"
-                        aria-label="성적 삭제"
-                      >
-                        <Trash2 size={15} />
+                    ))}
+                  </div>
+                </section>
+
+                {/* 과목 추가/삭제 (본인 로그인 시에만 렌더링) */}
+                {isOwnerUnlocked && (
+                  <section className="subject-manage-box">
+                    <div className="subject-manage-header">과목 목록 관리 (추가 / 삭제)</div>
+                    <div className="subject-chips-wrap">
+                      {subjects.map((subj) => (
+                        <span key={subj} className="subject-chip">
+                          <span>{subj}</span>
+                          <button
+                            type="button"
+                            className="chip-del-btn"
+                            onClick={() => handleDeleteSubject(subj)}
+                            title={`${subj} 삭제`}
+                          >
+                            <X size={12} />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                    <form onSubmit={handleAddSubject} className="subject-add-form">
+                      <input
+                        type="text"
+                        placeholder="새 과목명 (예: 정보, 제2외국어, 도덕)"
+                        value={newSubjectName}
+                        onChange={(e) => setNewSubjectName(e.target.value)}
+                      />
+                      <button type="submit" className="btn-small">
+                        <Plus size={14} /> 과목 추가
                       </button>
+                    </form>
+                  </section>
+                )}
+
+                {/* 성적 입력 폼 (본인 로그인 시에만 렌더링 - 외부인 입력창 숨김) */}
+                {isOwnerUnlocked && (
+                  <form onSubmit={handleSaveScore} className="score-form">
+                    <div className="score-form-header">
+                      <span className="score-form-title">
+                        <BarChart3 size={17} className="icon-pink" />
+                        <span>시험 점수 기록</span>
+                      </span>
+                      <div className="exam-selectors">
+                        <select
+                          value={selectedGrade}
+                          onChange={(e) => setSelectedGrade(e.target.value as GradeKey)}
+                        >
+                          {GRADES.map((g) => (
+                            <option key={g} value={g}>
+                              {g}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={selectedSemester}
+                          onChange={(e) => setSelectedSemester(e.target.value as SemesterKey)}
+                        >
+                          {SEMESTERS.map((s) => (
+                            <option key={s} value={s}>
+                              {s}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={selectedExamType}
+                          onChange={(e) => setSelectedExamType(e.target.value as ExamTypeKey)}
+                        >
+                          {EXAM_TYPES.map((et) => (
+                            <option key={et} value={et}>
+                              {et}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     </div>
 
-                    <div className="score-bars">
-                      {SUBJECT_LIST.map((subj) => {
-                        const val = exam.subjects[subj] ?? 0;
+                    <div className="subject-inputs-grid">
+                      {subjects.map((subj) => (
+                        <div key={subj} className="subject-input-item">
+                          <span>{subj}</span>
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            placeholder="점수"
+                            value={subjectScoreInputs[subj] ?? ''}
+                            onChange={(e) =>
+                              setSubjectScoreInputs((prev) => ({ ...prev, [subj]: e.target.value }))
+                            }
+                          />
+                        </div>
+                      ))}
+                    </div>
+
+                    <button type="submit" className="btn-primary">
+                      <BarChart3 size={16} /> {selectedGrade} {selectedSemester} {selectedExamType}{' '}
+                      저장
+                    </button>
+                  </form>
+                )}
+
+                {/* 과목별 시기별 비교: 실제로 입력된 기록만 표시 */}
+                <section className="subject-compare-section">
+                  <div className="compare-header">
+                    <h4 className="section-subheading">
+                      <TrendingUp size={16} className="icon-pink" />
+                      <span>과목별 시기별 비교</span>
+                    </h4>
+                    <select
+                      className="compare-subject-select"
+                      value={compareSubject}
+                      onChange={(e) => setCompareSubject(e.target.value)}
+                    >
+                      {subjects.map((subj) => (
+                        <option key={subj} value={subj}>
+                          {subj}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {recordedSubjectHistory.length === 0 ? (
+                    <p className="empty-msg">
+                      {compareSubject} 과목에 입력된 시험 점수가 아직 없어요.
+                    </p>
+                  ) : (
+                    <div className="timeline-bars-card">
+                      {recordedSubjectHistory.map((item) => {
+                        const pct = Math.min(100, Math.max(0, item.score));
                         return (
-                          <div key={subj} className="bar-row">
-                            <span className="bar-label">{subj}</span>
+                          <div key={item.id} className="timeline-bar-row">
+                            <span className="timeline-label">{item.label}</span>
                             <div className="bar-track">
-                              <div className="bar-fill" style={{ width: `${val}%` }} />
+                              <div className="bar-fill" style={{ width: `${pct}%` }} />
                             </div>
-                            <span className="bar-value">{val}점</span>
+                            <span className="bar-value">{item.score}점</span>
                           </div>
                         );
                       })}
                     </div>
+                  )}
+                </section>
+
+                {/* 저장된 시험 기록 카드 */}
+                <section className="score-list-section">
+                  <h4 className="section-subheading">
+                    <span>시험별 상세 기록 ({examRecords.length})</span>
+                  </h4>
+                  <div className="score-list">
+                    {examRecords.length === 0 ? (
+                      <p className="empty-msg">등록된 시험 기록이 없어요.</p>
+                    ) : (
+                      examRecords.map((exam) => (
+                        <div key={exam.id} className="score-card">
+                          <div className="score-card-header">
+                            <div>
+                              <h3>{exam.examName}</h3>
+                              <span className="score-avg">평균 {getExamAverage(exam.scores)}점</span>
+                            </div>
+                            {isOwnerUnlocked && (
+                              <button
+                                onClick={() => handleDeleteScore(exam.id)}
+                                className="btn-icon-delete"
+                                aria-label="성적 삭제"
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="score-bars">
+                            {Object.entries(exam.scores || {}).map(([subj, val]) => {
+                              const numVal = typeof val === 'number' ? val : 0;
+                              return (
+                                <div key={subj} className="bar-row">
+                                  <span className="bar-label">{subj}</span>
+                                  <div className="bar-track">
+                                    <div className="bar-fill" style={{ width: `${numVal}%` }} />
+                                  </div>
+                                  <span className="bar-value">{numVal}점</span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))
+                    )}
                   </div>
-                ))
-              )}
-            </div>
+                </section>
+              </>
+            )}
           </main>
         )}
 
-        {/* 4. 우리 반 주간 시간표 */}
+        {/* 4. 시간표 탭: 숨김일 때는 숨김 처리, 본인 로그인 시에만 수정 버튼 노출 */}
         {activeTab === 'timetable' && (
           <main className="content-section">
             <div className="timetable-header">
               <h3>
                 <CalendarDays size={17} className="icon-pink" />
-                <span>중3 우리 반 주간 시간표</span>
+                <span>우리 반 주간 시간표</span>
               </h3>
-              {isEditingTimetable ? (
-                <button onClick={handleSaveTimetable} className="btn-small">
-                  <Check size={14} /> 저장 완료
-                </button>
-              ) : (
-                <button onClick={() => setIsEditingTimetable(true)} className="btn-outline">
-                  <Pencil size={13} /> 시간표 수정
-                </button>
+              {isOwnerUnlocked && (
+                <div className="owner-post-controls">
+                  <button
+                    type="button"
+                    className="btn-outline"
+                    onClick={() => handleToggleTabVisibility('timetable')}
+                  >
+                    {tabVisibility.timetable ? (
+                      <>
+                        <EyeOff size={13} /> 숨기기
+                      </>
+                    ) : (
+                      <>
+                        <Globe size={13} /> 게시하기
+                      </>
+                    )}
+                  </button>
+
+                  {isEditingTimetable ? (
+                    <button onClick={handleSaveTimetable} className="btn-small">
+                      <Check size={14} /> 저장 완료
+                    </button>
+                  ) : (
+                    <button onClick={handleStartEditTimetable} className="btn-outline">
+                      <Pencil size={13} /> 시간표 수정
+                    </button>
+                  )}
+                </div>
               )}
             </div>
 
-            <div className="timetable-wrapper">
-              <table className="timetable-table">
-                <thead>
-                  <tr>
-                    <th>교시</th>
-                    {DAYS.map((day) => (
-                      <th key={day}>{day}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {[0, 1, 2, 3, 4, 5, 6].map((periodIdx) => (
-                    <tr key={periodIdx}>
-                      <td className="period-cell">{periodIdx + 1}교시</td>
-                      {DAYS.map((day) => (
-                        <td key={day}>
-                          {isEditingTimetable ? (
-                            <input
-                              type="text"
-                              className="timetable-input"
-                              value={timetable[day]?.[periodIdx] || ''}
-                              onChange={(e) =>
-                                handleTimetableChange(day, periodIdx, e.target.value)
-                              }
-                              placeholder="-"
-                            />
-                          ) : (
-                            <span className="subject-cell">
-                              {timetable[day]?.[periodIdx] || '-'}
-                            </span>
-                          )}
-                        </td>
+            {!tabVisibility.timetable && !isOwnerUnlocked ? (
+              <p className="empty-msg">현재 비공개로 숨겨진 공간이에요.</p>
+            ) : (
+              <>
+                {!tabVisibility.timetable && isOwnerUnlocked && (
+                  <div className="hidden-state-badge">
+                    <EyeOff size={13} /> 현재 외부인에게 숨김 처리됨 (나만 보는 중)
+                  </div>
+                )}
+
+                <div className="timetable-wrapper">
+                  <table className="timetable-table">
+                    <thead>
+                      <tr>
+                        <th>교시</th>
+                        {DAYS.map((day) => (
+                          <th key={day}>{day}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[0, 1, 2, 3, 4, 5, 6].map((periodIdx) => (
+                        <tr key={periodIdx}>
+                          <td className="period-cell">{periodIdx + 1}교시</td>
+                          {DAYS.map((day) => (
+                            <td key={day}>
+                              {isEditingTimetable && isOwnerUnlocked ? (
+                                <input
+                                  type="text"
+                                  className="timetable-input"
+                                  value={timetable[day]?.[periodIdx] || ''}
+                                  onChange={(e) =>
+                                    handleTimetableChange(day, periodIdx, e.target.value)
+                                  }
+                                  placeholder="-"
+                                />
+                              ) : (
+                                <span className="subject-cell">
+                                  {timetable[day]?.[periodIdx] || '-'}
+                                </span>
+                              )}
+                            </td>
+                          ))}
+                        </tr>
                       ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
           </main>
         )}
       </div>

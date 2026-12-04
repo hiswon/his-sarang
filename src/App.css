@@ -27,12 +27,12 @@ body,
 
 .app-container {
   width: 100%;
-  max-width: 660px;
+  max-width: 680px;
   margin: 0 auto;
   background: #ffffff;
   border-radius: 26px;
   box-shadow: 0 12px 36px rgba(255, 143, 163, 0.18);
-  padding: 24px 30px 32px;
+  padding: 24px 30px 34px;
 }
 
 .icon-pink {
@@ -263,6 +263,34 @@ body,
   box-shadow: 0 4px 12px rgba(255, 107, 139, 0.28);
 }
 
+.tab-top-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.tab-top-toolbar h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 1.08rem;
+  color: #333;
+}
+
+.hidden-state-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  margin-bottom: 14px;
+  border-radius: 8px;
+  background: #f5f5f8;
+  color: #777;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
 .error-msg {
   color: #ff476f;
   font-size: 0.82rem;
@@ -376,19 +404,34 @@ textarea {
   background: #fff;
 }
 
-.publish-checkbox-label {
+.publish-choice-row {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.publish-choice-label {
   font-size: 0.86rem;
+  font-weight: 700;
+  color: #555;
+}
+
+.radio-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid #e5d8dc;
+  background: #fff;
+  font-size: 0.84rem;
   font-weight: 600;
   color: #555;
   cursor: pointer;
 }
 
-.publish-checkbox-label input[type='checkbox'] {
-  width: 17px;
-  height: 17px;
+.radio-pill input[type='radio'] {
   accent-color: #ff6b8b;
 }
 
@@ -448,9 +491,9 @@ select:focus {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 1.04rem;
+  font-size: 1rem;
   color: #333;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
 .feed-header-row {
@@ -753,7 +796,106 @@ select:focus {
   color: #aaa;
 }
 
-/* 성적 기록장 & 그래프 */
+/* 학년별 평균 카드 */
+.grade-avg-section {
+  margin-bottom: 22px;
+}
+
+.grade-avg-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 8px;
+}
+
+.grade-avg-card {
+  background: #fff9fa;
+  border: 1px solid #ffe0e7;
+  border-radius: 14px;
+  padding: 10px 6px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.grade-tag {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #ff5c7c;
+}
+
+.grade-score {
+  font-size: 1.02rem;
+  font-weight: 800;
+  color: #333;
+}
+
+.grade-sub-count {
+  font-size: 0.7rem;
+  color: #999;
+}
+
+/* 과목 추가/삭제 박스 */
+.subject-manage-box {
+  background: #fafafa;
+  border: 1px solid #ececef;
+  border-radius: 16px;
+  padding: 14px 16px;
+  margin-bottom: 20px;
+}
+
+.subject-manage-header {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #555;
+  margin-bottom: 10px;
+}
+
+.subject-chips-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.subject-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #fff0f3;
+  border: 1px solid #ffc2cf;
+  color: #d63e60;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.chip-del-btn {
+  background: none;
+  border: none;
+  color: #d63e60;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px;
+}
+
+.subject-add-form {
+  display: flex;
+  gap: 8px;
+}
+
+.subject-add-form input {
+  flex: 1;
+  padding: 8px 12px;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  font-size: 0.88rem;
+  background: #fff;
+}
+
+/* 성적 입력 폼 */
 .score-form {
   background: #fff9fa;
   border: 1px solid #ffe3e8;
@@ -769,21 +911,30 @@ select:focus {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
   font-weight: 700;
   color: #444;
 }
 
-.score-form-header label {
+.score-form-title {
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
 
-.score-form-header select {
-  padding: 8px 12px;
+.exam-selectors {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.exam-selectors select {
+  padding: 7px 10px;
   border: 1px solid #ffb3c1;
   border-radius: 10px;
   background: #fff;
+  font-size: 0.86rem;
   font-weight: 600;
 }
 
@@ -813,6 +964,56 @@ select:focus {
   text-align: center;
   font-size: 0.95rem;
   background: #fff;
+}
+
+/* 과목별 시기별 비교 */
+.subject-compare-section {
+  margin-bottom: 26px;
+}
+
+.compare-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.compare-subject-select {
+  padding: 7px 12px;
+  border: 1px solid #ffb3c1;
+  border-radius: 10px;
+  background: #fff;
+  font-weight: 700;
+  color: #ff5c7c;
+  font-size: 0.88rem;
+}
+
+.timeline-bars-card {
+  background: #fafafa;
+  border: 1px solid #f0f0f0;
+  border-radius: 18px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.timeline-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.timeline-label {
+  width: 138px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #555;
+  flex-shrink: 0;
+}
+
+.score-list-section {
+  margin-top: 8px;
 }
 
 .score-list {
@@ -864,15 +1065,16 @@ select:focus {
 }
 
 .bar-label {
-  width: 42px;
-  font-size: 0.88rem;
+  width: 54px;
+  font-size: 0.86rem;
   font-weight: 600;
   color: #555;
+  flex-shrink: 0;
 }
 
 .bar-track {
   flex: 1;
-  height: 14px;
+  height: 13px;
   background: #ececef;
   border-radius: 999px;
   overflow: hidden;
@@ -886,11 +1088,12 @@ select:focus {
 }
 
 .bar-value {
-  width: 44px;
+  width: 48px;
   text-align: right;
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   font-weight: 700;
   color: #444;
+  flex-shrink: 0;
 }
 
 /* 주간 시간표 */
@@ -974,8 +1177,19 @@ select:focus {
 .empty-msg {
   text-align: center;
   color: #aaa;
-  padding: 36px 0;
+  padding: 32px 0;
   font-size: 0.94rem;
+}
+
+@media (max-width: 560px) {
+  .grade-avg-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .timeline-label {
+    width: 112px;
+    font-size: 0.74rem;
+  }
 }
 
 @media (max-width: 480px) {
