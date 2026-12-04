@@ -194,11 +194,21 @@ export default function App() {
     fetchTabVisibility();
   }, []);
 
+  const allKnownSubjects = useMemo(() => {
+    const fromRecords: string[] = [];
+    examRecords.forEach((rec) => {
+      Object.keys(rec.scores || {}).forEach((k) => {
+        if (!fromRecords.includes(k)) fromRecords.push(k);
+      });
+    });
+    return [...subjects, ...fromRecords.filter((k) => !subjects.includes(k))];
+  }, [subjects, examRecords]);
+
   useEffect(() => {
-    if (subjects.length > 0 && !subjects.includes(compareSubject)) {
-      setCompareSubject(subjects[0]);
+    if (allKnownSubjects.length > 0 && !allKnownSubjects.includes(compareSubject)) {
+      setCompareSubject(allKnownSubjects[0]);
     }
-  }, [subjects, compareSubject]);
+  }, [allKnownSubjects, compareSubject]);
 
   const requireOwner = () => {
     if (!isOwnerUnlocked) {
@@ -673,15 +683,6 @@ export default function App() {
     return items;
   }, [examRecords, compareSubject]);
 
-  const allKnownSubjects = useMemo(() => {
-    const fromRecords: string[] = [];
-    examRecords.forEach((rec) => {
-      Object.keys(rec.scores || {}).forEach((k) => {
-        if (!fromRecords.includes(k)) fromRecords.push(k);
-      });
-    });
-    return [...subjects, ...fromRecords.filter((k) => !subjects.includes(k))];
-  }, [subjects, examRecords]);
 
   // 시간표 수정 및 저장 (본인 전용)
   const handleStartEditTimetable = () => {
