@@ -513,6 +513,7 @@ select:focus {
   border: 1px solid #f0f0f0;
   border-radius: 18px;
   padding: 20px;
+  text-align: left;
 }
 
 .private-card {
@@ -531,6 +532,7 @@ select:focus {
   align-items: center;
   gap: 8px;
   margin-bottom: 6px;
+  color:#b57c88
 }
 
 .diary-mood {
